@@ -49,6 +49,15 @@
     .meta-row{display:flex;justify-content:space-between;gap:10px;font-size:13.5px}
     .meta-row span{color:var(--soft)}
     .meta-row b{color:var(--text);word-break:break-all;text-align:right}
+  
+    .pw-wrap{position:relative;display:flex;align-items:center}
+    .pw-wrap input{padding-right:44px}
+    .pw-eye{position:absolute;right:8px;width:32px;height:32px;border:0;border-radius:9px;background:transparent;color:var(--soft);display:grid;place-items:center;cursor:pointer;padding:0}
+    .pw-eye:hover{color:var(--g500)}
+    .pw-eye svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+    .pw-eye .eye-off{display:none}
+    .pw-eye.shown .eye-on{display:none}
+    .pw-eye.shown .eye-off{display:block}
   </style>
 </head>
 <body>
@@ -75,7 +84,10 @@
     </div>
     <div class="field">
       <label for="l-pw">Password</label>
-      <input id="l-pw" name="password" type="password" placeholder="Enter your password" required autocomplete="current-password">
+      <div class="pw-wrap"><input id="l-pw" name="password" type="password" placeholder="Enter your password" required autocomplete="current-password"><button type="button" class="pw-eye" aria-label="Show password" title="Show password">
+        <svg class="eye-on" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+        <svg class="eye-off" viewBox="0 0 24 24"><path d="M9.9 9.9a3 3 0 1 0 4.2 4.2M10.7 5.1A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.7M6.6 6.6A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.4-1.6M2 2l20 20"/></svg>
+      </button></div>
     </div>
     <button type="submit" class="btn">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
@@ -95,6 +107,9 @@
 
 <script nonce="{{ csp_nonce() }}">
 (function(){var b=document.getElementById('aa-mode');if(!b)return;b.addEventListener('click',function(){var d=document.body.classList.toggle('dark-theme');try{localStorage.setItem('aa-theme',d?'dark':'light');}catch(e){}});})();
+</script>
+<script nonce="{{ csp_nonce() }}">
+(function(){document.querySelectorAll('.pw-eye').forEach(function(btn){btn.addEventListener('click',function(){var inp=btn.parentElement.querySelector('input');if(!inp)return;var show=inp.type==='password';inp.type=show?'text':'password';btn.classList.toggle('shown',show);btn.setAttribute('aria-label',show?'Hide password':'Show password');});});})();
 </script>
 </body>
 </html>

@@ -168,7 +168,16 @@ body.dark-theme .alert.ok{color:var(--g300)}
 .brand b{background:var(--grad);background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:flow 5s linear infinite}
 .card-x h2{margin:12px 0 22px;font-size:16px;font-weight:700;color:var(--soft)}
 .card-x .field{text-align:left;margin-bottom:14px}
-    </style>
+    
+    .pw-wrap{position:relative;display:flex;align-items:center}
+    .pw-wrap input{padding-right:44px}
+    .pw-eye{position:absolute;right:8px;width:32px;height:32px;border:0;border-radius:9px;background:transparent;color:var(--soft);display:grid;place-items:center;cursor:pointer;padding:0}
+    .pw-eye:hover{color:var(--g500)}
+    .pw-eye svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+    .pw-eye .eye-off{display:none}
+    .pw-eye.shown .eye-on{display:none}
+    .pw-eye.shown .eye-off{display:block}
+  </style>
 </head>
 <body>
 {% include "_guard.html" %}
@@ -187,7 +196,10 @@ body.dark-theme .alert.ok{color:var(--g300)}
 
             <form action="/login" method="POST">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <div class="field"><input type="password" name="password" placeholder="Enter password..." aria-label="Password" required></div>
+                <div class="field"><div class="pw-wrap"><input type="password" name="password" placeholder="Enter password..." aria-label="Password" required><button type="button" class="pw-eye" aria-label="Show password" title="Show password">
+        <svg class="eye-on" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+        <svg class="eye-off" viewBox="0 0 24 24"><path d="M9.9 9.9a3 3 0 1 0 4.2 4.2M10.7 5.1A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.7M6.6 6.6A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.4-1.6M2 2l20 20"/></svg>
+      </button></div></div>
                 <button type="submit" class="btn block">Login</button>
             </form>
             <a href="/" class="back-link">Return to Website</a>
@@ -195,6 +207,9 @@ body.dark-theme .alert.ok{color:var(--g300)}
     </div>
     <script nonce="{{ csp_nonce() }}">
 (function(){var b=document.getElementById('aa-mode');if(!b)return;b.addEventListener('click',function(){var d=document.body.classList.toggle('dark-theme');try{localStorage.setItem('aa-theme',d?'dark':'light');}catch(e){}var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',d?'#022c22':'#064e3b');});})();
+</script>
+<script nonce="{{ csp_nonce() }}">
+(function(){document.querySelectorAll('.pw-eye').forEach(function(btn){btn.addEventListener('click',function(){var inp=btn.parentElement.querySelector('input');if(!inp)return;var show=inp.type==='password';inp.type=show?'text':'password';btn.classList.toggle('shown',show);btn.setAttribute('aria-label',show?'Hide password':'Show password');});});})();
 </script>
 </body>
 </html>
