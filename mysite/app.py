@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from dotenv import load_dotenv
 from werkzeug.security import generate_password_hash, check_password_hash
-from otp_client import create_hosted_session, confirm_hosted_token
+from otp_client import build_signed_verify_url, verify_signed_callback
 
 # pywebpush is optional: if it is not installed the site still works,
 # only the push notifications are switched off.
@@ -746,7 +746,7 @@ def user_register():
             else:
                 try:
                     callback_url = url_for("auth_callback", _external=True)
-                    sess = create_hosted_session(email, "register", callback_url)
+                    sess = build_signed_verify_url(email, "register", callback_url)
                     pw_hash = generate_password_hash(password)
                     conn = sqlite3.connect(DB_PATH)
                     _cleanup_pending_auth(conn)
@@ -818,7 +818,7 @@ def forgot_password():
             else:
                 try:
                     callback_url = url_for("auth_callback", _external=True)
-                    sess = create_hosted_session(email, "forgot_password", callback_url)
+                    sess = build_signed_verify_url(email, "forgot_password", callback_url)
                     pw_hash = generate_password_hash(new_password)
                     conn = sqlite3.connect(DB_PATH)
                     _cleanup_pending_auth(conn)
@@ -842,10 +842,14 @@ def forgot_password():
 @app.route("/auth/callback")
 def auth_callback():
     token = (request.args.get("token") or "").strip()
+    cb_email = (request.args.get("email") or "").strip()
+    cb_purpose = (request.args.get("purpose") or "").strip()
+    cb_exp = (request.args.get("exp") or "").strip()
+    cb_sig = (request.args.get("sig") or "").strip()
     if not token:
         return redirect(url_for("user_login"))
     try:
-        verified = confirm_hosted_token(token)
+        verified = verify_signed_callback(token, cb_email, cb_purpose, cb_exp, cb_sig)
     except Exception as exc:
         return render_template("user_login.html", error=str(exc), notice=None, email="")
 
