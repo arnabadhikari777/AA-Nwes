@@ -9,6 +9,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from dotenv import load_dotenv
+from werkzeug.security import generate_password_hash, check_password_hash
+from otp_client import create_hosted_session, confirm_hosted_token
 
 # pywebpush is optional: if it is not installed the site still works,
 # only the push notifications are switched off.
@@ -113,6 +115,33 @@ def init_db():
             title TEXT,
             sent_at TEXT,
             recipients INTEGER
+        )
+    ''')
+
+
+    # Reader / User accounts table (verified via Email Sender OTP)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            full_name TEXT NOT NULL,
+            email TEXT UNIQUE NOT NULL COLLATE NOCASE,
+            password_hash TEXT NOT NULL,
+            is_verified INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            last_login_at TEXT
+        )
+    ''')
+
+    # Temporary pending register / password-reset rows waiting for Email Sender OTP callback
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS pending_auth (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT UNIQUE NOT NULL,
+            purpose TEXT NOT NULL,
+            full_name TEXT,
+            email TEXT NOT NULL COLLATE NOCASE,
+            password_hash TEXT,
+            created_at INTEGER NOT NULL
         )
     ''')
 
@@ -662,6 +691,250 @@ def login():
 def logout():
     session.pop('is_admin', None)
     return redirect(url_for('home'))
+
+# ===========================================================================
+# Reader Account System (SQLite users + Email Sender Hosted OTP Verification)
+# ===========================================================================
+USER_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
+
+
+@app.context_processor
+def inject_current_user():
+    uid = session.get("user_id")
+    if not uid:
+        return {"current_user": None}
+    return {
+        "current_user": {
+            "id": uid,
+            "full_name": session.get("user_name", ""),
+            "email": session.get("user_email", ""),
+        }
+    }
+
+
+def _cleanup_pending_auth(conn):
+    cutoff = int(time.time()) - 900  # 15 minutes
+    conn.execute("DELETE FROM pending_auth WHERE created_at < ?", (cutoff,))
+
+
+@app.route("/register", methods=["GET", "POST"])
+def user_register():
+    if session.get("user_id"):
+        return redirect(url_for("user_account"))
+    error = None
+    full_name = ""
+    email = ""
+    if request.method == "POST":
+        full_name = (request.form.get("full_name") or "").strip()
+        email = (request.form.get("email") or "").strip().lower()
+        password = request.form.get("password") or ""
+
+        if len(full_name) < 2 or len(full_name) > 80:
+            error = "Please enter your full name (2–80 characters)."
+        elif not USER_EMAIL_RE.match(email):
+            error = "Please enter a valid email address."
+        elif len(password) < 8:
+            error = "Password must be at least 8 characters."
+        else:
+            conn = sqlite3.connect(DB_PATH)
+            cur = conn.cursor()
+            cur.execute("SELECT id FROM users WHERE email = ?", (email,))
+            exists = cur.fetchone()
+            conn.close()
+            if exists:
+                error = "An account with this email already exists. Please sign in."
+            else:
+                try:
+                    callback_url = url_for("auth_callback", _external=True)
+                    sess = create_hosted_session(email, "register", callback_url)
+                    pw_hash = generate_password_hash(password)
+                    conn = sqlite3.connect(DB_PATH)
+                    _cleanup_pending_auth(conn)
+                    conn.execute("DELETE FROM pending_auth WHERE email = ? AND purpose = ?", (email, "register"))
+                    conn.execute(
+                        "INSERT INTO pending_auth (session_id, purpose, full_name, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        (sess["sessionId"], "register", full_name, email, pw_hash, int(time.time())),
+                    )
+                    conn.commit()
+                    conn.close()
+                    return redirect(sess["verifyUrl"])
+                except Exception as exc:
+                    error = str(exc)
+
+    return render_template("register.html", error=error, full_name=full_name, email=email)
+
+
+@app.route("/user/login", methods=["GET", "POST"])
+def user_login():
+    if session.get("user_id"):
+        return redirect(url_for("user_account"))
+    error = None
+    notice = "Password updated! Sign in with your new password." if request.args.get("reset") else None
+    email = ""
+    if request.method == "POST":
+        email = (request.form.get("email") or "").strip().lower()
+        password = request.form.get("password") or ""
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT id, full_name, email, password_hash FROM users WHERE email = ?",
+            (email,),
+        )
+        row = cur.fetchone()
+        if row and check_password_hash(row[3], password):
+            now_iso = datetime.now(timezone.utc).isoformat()
+            cur.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now_iso, row[0]))
+            conn.commit()
+            conn.close()
+            session["user_id"] = row[0]
+            session["user_name"] = row[1]
+            session["user_email"] = row[2]
+            return redirect(url_for("home"))
+        conn.close()
+        error = "Invalid email or password."
+
+    return render_template("user_login.html", error=error, notice=notice, email=email)
+
+
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    error = None
+    email = ""
+    if request.method == "POST":
+        email = (request.form.get("email") or "").strip().lower()
+        new_password = request.form.get("password") or ""
+        if not USER_EMAIL_RE.match(email):
+            error = "Please enter a valid email address."
+        elif len(new_password) < 8:
+            error = "New password must be at least 8 characters."
+        else:
+            conn = sqlite3.connect(DB_PATH)
+            cur = conn.cursor()
+            cur.execute("SELECT id FROM users WHERE email = ?", (email,))
+            exists = cur.fetchone()
+            conn.close()
+            if not exists:
+                error = "No account found with this email address."
+            else:
+                try:
+                    callback_url = url_for("auth_callback", _external=True)
+                    sess = create_hosted_session(email, "forgot_password", callback_url)
+                    pw_hash = generate_password_hash(new_password)
+                    conn = sqlite3.connect(DB_PATH)
+                    _cleanup_pending_auth(conn)
+                    conn.execute(
+                        "DELETE FROM pending_auth WHERE email = ? AND purpose = ?",
+                        (email, "forgot_password"),
+                    )
+                    conn.execute(
+                        "INSERT INTO pending_auth (session_id, purpose, full_name, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        (sess["sessionId"], "forgot_password", "", email, pw_hash, int(time.time())),
+                    )
+                    conn.commit()
+                    conn.close()
+                    return redirect(sess["verifyUrl"])
+                except Exception as exc:
+                    error = str(exc)
+
+    return render_template("forgot_password.html", error=error, email=email)
+
+
+@app.route("/auth/callback")
+def auth_callback():
+    token = (request.args.get("token") or "").strip()
+    if not token:
+        return redirect(url_for("user_login"))
+    try:
+        verified = confirm_hosted_token(token)
+    except Exception as exc:
+        return render_template("user_login.html", error=str(exc), notice=None, email="")
+
+    email = (verified.get("email") or "").strip().lower()
+    purpose = (verified.get("purpose") or "").strip().lower()
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT id, full_name, password_hash FROM pending_auth WHERE email = ? AND purpose = ? ORDER BY id DESC LIMIT 1",
+        (email, purpose),
+    )
+    pending = cur.fetchone()
+
+    if not pending:
+        conn.close()
+        return render_template(
+            "user_login.html",
+            error="Session expired before completion. Please try again.",
+            notice=None,
+            email=email,
+        )
+
+    pending_id, full_name, pw_hash = pending
+
+    if purpose == "register":
+        try:
+            cur.execute(
+                "INSERT INTO users (full_name, email, password_hash, is_verified, created_at, last_login_at) VALUES (?, ?, ?, 1, ?, ?)",
+                (full_name or email.split("@")[0], email, pw_hash, now_iso, now_iso),
+            )
+            uid = cur.lastrowid
+        except sqlite3.IntegrityError:
+            cur.execute("SELECT id, full_name FROM users WHERE email = ?", (email,))
+            row = cur.fetchone()
+            uid, full_name = row[0], row[1]
+        cur.execute("DELETE FROM pending_auth WHERE id = ?", (pending_id,))
+        conn.commit()
+        conn.close()
+        session["user_id"] = uid
+        session["user_name"] = full_name or email.split("@")[0]
+        session["user_email"] = email
+        return redirect(url_for("home"))
+
+    if purpose == "forgot_password":
+        cur.execute("UPDATE users SET password_hash = ? WHERE email = ?", (pw_hash, email))
+        cur.execute("DELETE FROM pending_auth WHERE id = ?", (pending_id,))
+        conn.commit()
+        conn.close()
+        return redirect(url_for("user_login", reset=1))
+
+    conn.close()
+    return redirect(url_for("home"))
+
+
+@app.route("/account")
+def user_account():
+    uid = session.get("user_id")
+    if not uid:
+        return redirect(url_for("user_login"))
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT id, full_name, email, created_at, last_login_at FROM users WHERE id = ?",
+        (uid,),
+    )
+    row = cur.fetchone()
+    conn.close()
+    if not row:
+        session.pop("user_id", None)
+        return redirect(url_for("user_login"))
+    user_obj = {
+        "id": row[0],
+        "full_name": row[1],
+        "email": row[2],
+        "created_at": (row[3] or "")[:10],
+        "last_login_at": (row[4] or "")[:10],
+    }
+    return render_template("account.html", user=user_obj)
+
+
+@app.route("/user/logout")
+def user_logout():
+    session.pop("user_id", None)
+    session.pop("user_name", None)
+    session.pop("user_email", None)
+    return redirect(url_for("home"))
+
 
 # 8. Admin panel (for manually writing news)
 @app.route('/add_news', methods=['GET', 'POST'])

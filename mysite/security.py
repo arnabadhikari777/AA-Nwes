@@ -20,6 +20,7 @@ from flask import g, jsonify, redirect, request, session
 
 # The Email Sender API that powers the public Contact form
 EMAIL_SENDER_ORIGIN = "https://email-sender-wy5o.onrender.com"
+EMAIL_SENDER_OTP_ORIGIN = "https://email-sender-vercel-otp.vercel.app"
 
 # These endpoints are called by JavaScript (sendBeacon cannot add a CSRF header), so instead of a
 # token they must come from our own site: the Origin/Referer header has to match this host.
@@ -51,14 +52,14 @@ def build_csp(nonce):
         "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com",
         # news thumbnails come from many publishers, so any https image is allowed
         "img-src 'self' data: blob: https:",
-        "connect-src 'self' %s https://www.google-analytics.com https://*.google-analytics.com "
+        "connect-src 'self' %s %s https://www.google-analytics.com https://*.google-analytics.com "
         "https://*.analytics.google.com https://www.googletagmanager.com "
-        "https://stats.g.doubleclick.net" % EMAIL_SENDER_ORIGIN,
+        "https://stats.g.doubleclick.net" % (EMAIL_SENDER_ORIGIN, EMAIL_SENDER_OTP_ORIGIN),
         "manifest-src 'self'",
         "worker-src 'self'",
         "object-src 'none'",
         "base-uri 'self'",
-        "form-action 'self' %s" % EMAIL_SENDER_ORIGIN,
+        "form-action 'self' %s %s" % (EMAIL_SENDER_ORIGIN, EMAIL_SENDER_OTP_ORIGIN),
         "frame-ancestors 'self'",
     ])
 
